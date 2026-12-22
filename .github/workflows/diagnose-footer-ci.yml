@@ -1,0 +1,53 @@
+name: Diagnostic - Footer geometry
+on:
+  push:
+    branches: [codex/diagnose-footer-ci-20261222]
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: ${{ matrix.label }}
+    runs-on: macos-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: upstream-main
+            repository: hughhowey/neo
+            ref: d01b3518900133ae846f9881454ce9a62e55ba16
+          - label: chapter-reorder
+            repository: magnus919/neo
+            ref: 8e1930b670be9b1f4826deb82e8f0223b6ec1ed9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Instrument footer geometry without changing assertions
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('scripts/find.e2e.js')
+          s=p.read_text()
+          original="return { outside, footerTop: footer.top, pageBottom: rect('paper-scroll').bottom };"
+          assert s.count(original)==1
+          s=s.replace(original,"""const f=document.getElementById('bottombar'), e=document.getElementById('editor-view'), p=document.getElementById('paper-scroll'), cs=getComputedStyle(f);
+            return { outside, footerTop: footer.top, pageBottom: rect('paper-scroll').bottom, physicalHeight:footer.height, windowWidth:innerWidth, windowHeight:innerHeight, screenWidth:screen.width, screenHeight:screen.height, dpr:devicePixelRatio, cssHeight:cs.height, stored:e.style.getPropertyValue('--editor-footer-height'), pageStyle:getComputedStyle(p).bottom, pageTop:rect('paper-scroll').top, footerBottom:footer.bottom, editorBottom:rect('editor-view').bottom, zoom:cs.zoom, font:cs.fontFamily };""")
+          s=s.replace("assert.deepEqual(layout.outside, [],", "console.log('FOOTER_MEASURE', zoom, JSON.stringify(layout));\n    assert.deepEqual(layout.outside, [],")
+          s=s.replace('`footer overlaps the page at ${zoom * 100}%`','`footer overlaps the page at ${zoom * 100}%: ${JSON.stringify(layout)}`')
+          p.write_text(s)
+          PY
+      - name: Run exact Find test repeatedly
+        run: |
+          for i in 1 2 3; do
+            echo "trial $i"
+            npm run test:find || true
+          done
+      - name: Run full end-to-end suite with diagnostic assertion
+        run: npm run test:e2e
